@@ -47,6 +47,13 @@ for (const [k, v] of Object.entries({ PAGE_ID, PAGE_ACCESS_TOKEN, APP_SECRET, VE
   }
 }
 
+// Ignore stray spaces or line breaks that sneak in when pasting the secret.
+const SECRET = APP_SECRET.trim();
+console.log(
+  `APP_SECRET loaded: ${SECRET.length} characters` +
+    (/^[0-9a-f]{32}$/i.test(SECRET) ? " (looks like a valid Meta App Secret)" : " — WARNING: a Meta App Secret is exactly 32 letters/numbers; this one isn't")
+);
+
 const postFilter = POST_IDS.split(",").map((s) => s.trim()).filter(Boolean);
 const keywords = KEYWORDS.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
 const dryRun = DRY_RUN === "true";
@@ -150,7 +157,7 @@ async function handleMessage(event) {
 
 function validSignature(raw, header) {
   if (!header) return false;
-  const expected = "sha256=" + crypto.createHmac("sha256", APP_SECRET).update(raw).digest("hex");
+  const expected = "sha256=" + crypto.createHmac("sha256", SECRET).update(raw).digest("hex");
   const a = Buffer.from(header);
   const b = Buffer.from(expected);
   return a.length === b.length && crypto.timingSafeEqual(a, b);
