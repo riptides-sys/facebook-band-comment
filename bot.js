@@ -72,17 +72,26 @@ async function graphPost(path, body) {
   return data;
 }
 
-function shouldRespond(v) {
-  if (v.item !== "comment" || v.verb !== "add") return false; // new comments only
-  if (!v.from || v.from.id === PAGE_ID) return false; // never answer the Page's own comments
-  if (v.parent_id && v.parent_id !== v.post_id) return false; // skip replies-to-replies (avoids loops)
-  if (postFilter.length && !postFilter.includes(v.post_id)) return false;
+function skipReason(v) {
+  if (v.item !== "comment" || v.verb !== "add") return `not a new comment (${v.item}/${v.verb})`;
+  if (!v.from) return "no commenter info (the commenter may not have a role on the app yet)";
+  if (v.from.id === PAGE_ID) return "comment was posted AS THE PAGE — comment from your personal profile instead";
+  if (v.parent_id && v.parent_id !== v.post_id) return "reply to another comment";
+  // Accept either the full ID ("PAGEID_POSTID") or just the post's own number.
+  if (postFilter.length && !postFilter.some((id) => v.post_id === id || v.post_id?.endsWith(`_${id}`)))
+    return `post ${v.post_id} is not in POST_IDS (${POST_IDS})`;
   if (keywords.length) {
     const text = (v.message || "").toLowerCase();
-    if (!keywords.some((k) => text.includes(k))) return false;
+    if (!keywords.some((k) => text.includes(k))) return "no keyword match";
   }
-  if (handled.has(v.comment_id)) return false;
-  return true;
+  if (handled.has(v.comment_id)) return "already answered";
+  return null;
+}
+
+function shouldRespond(v) {
+  const reason = skipReason(v);
+  if (reason) console.log(`Skipped comment ${v.comment_id || ""}: ${reason}`);
+  return !reason;
 }
 
 async function handleComment(v) {
@@ -153,8 +162,10 @@ const server = http.createServer((req, res) => {
   // Facebook's one-time check when you register the webhook
   if (req.method === "GET" && url.pathname === "/webhook") {
     if (url.searchParams.get("hub.mode") === "subscribe" && url.searchParams.get("hub.verify_token") === VERIFY_TOKEN) {
+      console.log("✓ Webhook verified by Facebook");
       res.writeHead(200).end(url.searchParams.get("hub.challenge"));
     } else {
+      console.error("✗ Webhook verification failed: verify token doesn't match VERIFY_TOKEN");
       res.writeHead(403).end();
     }
     return;
@@ -166,12 +177,14 @@ const server = http.createServer((req, res) => {
     req.on("end", () => {
       const raw = Buffer.concat(chunks);
       if (!validSignature(raw, req.headers["x-hub-signature-256"])) {
+        console.error("✗ Webhook rejected: signature check failed. APP_SECRET in Render doesn't match your Meta app's App Secret.");
         res.writeHead(401).end();
         return;
       }
       res.writeHead(200).end("EVENT_RECEIVED"); // answer fast; work happens after
       let body;
       try { body = JSON.parse(raw); } catch { return; }
+      console.log(`Webhook received from Facebook: ${JSON.stringify(body).slice(0, 300)}`);
       if (body.object !== "page") return;
       for (const entry of body.entry || []) {
         for (const change of entry.changes || []) {
